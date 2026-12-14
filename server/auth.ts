@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { IncomingMessage } from 'node:http'
 import type { NextFunction, Request, Response } from 'express'
-import { db } from './db.ts'
+import { db, tx } from './db.ts'
 
 export interface User {
   id: string
@@ -57,6 +57,16 @@ export async function verifyUser(username: string, password: string): Promise<Us
   const a = Buffer.from(row.pass, 'hex')
   const b = Buffer.from(await hash(password, row.salt), 'hex')
   return a.length === b.length && timingSafeEqual(a, b) ? { id: row.id, username: row.username } : null
+}
+
+/** 비밀번호를 새로 설정하고 그 사용자의 모든 세션을 끊는다 (관리자 재설정용) */
+export async function setPassword(userId: string, password: string) {
+  const salt = randomBytes(16).toString('hex')
+  const pass = await hash(password, salt)
+  await tx(async (q) => {
+    await q.run('UPDATE users SET pass = ?, salt = ? WHERE id = ?', [pass, salt, userId])
+    await q.run('DELETE FROM sessions WHERE user_id = ?', [userId])
+  })
 }
 
 /* ── 세션 (DB 왕복을 줄이기 위해 짧게 메모리 캐시) ───────── */
